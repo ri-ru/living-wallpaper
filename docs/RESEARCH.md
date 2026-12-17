@@ -144,3 +144,28 @@ The page renders the picture itself with `window.__quoteImage()`, which returns 
 - ~~Does the 24H2 layered-child attach work with WebView2?~~ Yes on a CI desktop (build 26100). Still to check: a home Windows 11 PC, and the classic pre-24H2 layout on Windows 10.
 - Does the XWayland desktop-window fallback stay below normal windows on GNOME 47+?
 - Multi-monitor: each monitor gets its own window. Only the first keeps the saved tank; the others show fresh tanks that are never saved. A shared tank across monitors would need one canvas over the whole virtual screen.
+
+## 9. Whale references
+
+Used on 2026-12-16 to redraw and re-animate the whale (`whaleSpine()`, `drawWhale()` in `web/index.html`) and to set the pod's breeding numbers. 📚 from sources.
+
+- https://pmc.ncbi.nlm.nih.gov/articles/PMC8317509 — Gough et al. 2021, "Scaling of oscillatory kinematics and Froude efficiency in baleen whales" (J Exp Biol 224). Copied: routine tailbeat 0.18 Hz for blue whales (`WHALE_HZ`), 0.24 Hz for humpbacks; heave amplitude 1/5 of body length (`WHALE_HEAVE` 0.07 at the end of the spine, plus the fluke blade); flukes oscillate dorso-ventrally (up and down).
+- https://cob.silverchair.com/jeb/article/222/20/jeb204172/224449/Scaling-of-swimming-performance-in-baleen-whales — Gough et al. 2019, "Scaling of swimming performance in baleen whales" (J Exp Biol 222). Adapted: stroke frequency falls with body length (about length^-0.5) while cruising speed stays near 2 m/s, so calves beat faster (`sqrt(adultLen / len)`, at most 1.9x).
+- https://pmc.ncbi.nlm.nih.gov/articles/PMC7061705 — Ayancik, Fish & Moored 2020, "Three-dimensional scaling laws of cetacean propulsion" (J R Soc Interface). Copied: heave-dominated fluke motion with pitch amplitudes of 21–35° (`WHALE_PITCH` 0.5 rad) and pitch a quarter cycle out of phase with heave (fluke pitch uses cos where heave uses sin).
+- https://sicb.org/?p=11099 — (read from the search summary) SICB abstract, "Fluke Flexibility during Propulsion in Neonate and Adult Humpback Whales". Adapted: the most flexing at the end of each half stroke, the same for calves and adults (calves use the same stroke shape).
+- https://en.wikipedia.org/wiki/Humpback_whale — Copied: flippers about one third of body length (near flipper 0.3 L), knobs (tubercles) on the head, 14–35 throat grooves from chin to navel (three groove lines from u 0.04 to 0.5), small dorsal fin, dark back with pale belly and flippers, calves 4.3 m at birth against 14–15 m adults (calf born at 0.28 of adult length), females a little longer than males; gestation 11.5 months, a calf every two years, mature at 5–15 years, life over 50 years (the breeding numbers below).
+- https://en.wikipedia.org/wiki/Blue_whale — Copied: small dorsal fin set close to the tail (fin at u 0.6–0.69), slender body, broad U-shaped head, wide thin flukes on a big tail stock (the peduncle stays deep in side view).
+- https://en.Wikipedia.com/wiki/Megaptera — the same humpback article reached from search; used only to confirm the flipper length.
+- https://scienceinsights.org/the-unique-anatomy-of-the-humpback-whale/ — Confirmed: flippers up to a third of the body; grooves expand for feeding.
+- https://fao.org/docrep/pdf/009/t0725e/t0725e09.pdf — (read from the search summary) FAO species guide. Copied: humpback groove count usually 14–22, fairly wide; dorsal fin low on a hump.
+- https://www.ajol.info/index.php/wiojms/article/view/163251 — Humpback mother–calf positions (Western Indian Ocean J Mar Sci). Copied: calves mostly swim above the mother, to either side (the calf's slot is above the parent's back at 0.32–0.54 of her length).
+- https://baleinesendirect.org/en/how-do-calves-manage-to-follow-their-mothers/ — Adapted: echelon swimming, the calf close to the mother's flank near the dorsal area, riding her flow.
+- https://github.com/cmatsuoka/asciiquarium — Asciiquarium (Kirk Baucom), the classic terminal aquarium; read the whale in `add_whale`. Adapted: the side-view whale with an animated blow that rises as a column, fans out and falls apart; here it is underwater, so the blow is a fan of bubbles from the blowhole every 14–44 s.
+- https://github.com/polettix/asciiquarium — the maintained fork; pointed to the source above.
+- https://pypi.org/project/asciiquarium/2.3.1/ — the Python port; confirmed that its whales have animated water spouts.
+- https://tympanus.net/codrops/?p=130678 — "First Song", a procedural WebGL film of a humpback mother and calf. Adapted: the body as cross sections along a flexing spine (here: a top profile and a belly profile along the spine, bent along the whale's own 'up').
+- https://chuck.cs.princeton.edu/chugl/examples/deep/fish.ck — procedural fish built on a chain of vertebrae with distance constraints. Same idea as the existing 26-point spine; nothing new copied.
+- https://codepen.io/5t3ph/pen/eYvJLMM, https://codepen.io/pankajunk/pen/YXbYrK — CSS keyframe whales. Rejected: keyframes, not a body that bends.
+
+**Breeding numbers**, scaled from humpbacks (life over 50 years against 60–90 days in the tank, so one year is about 1.5 days): a calf every two years becomes a cooldown of 72 h (`cool`), and `rate` 0.04 a hour gives a ready pair its calf about a day later; maturity at 5–15 years is close to the existing 168 h `grow`.
+
