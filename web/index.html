@@ -42,7 +42,7 @@ const WHALE_POD = 4;   // design choice: a pair and two calves. Humpback groups 
 const SPECIES = {
   hammer:  { db: 'hammerhead', label: 'hammerhead', body: 'swim',  life: [144, 192],   grow: 36,  rate: 0.08,  cool: 24,  cap: 12, min: 0,  clutch: [1, 1], pair: true,  size: [0.30, 0.42], depth: [0.55, 1.0], hunger: 7200, wave: 0.045, speed: 0.17 },
   leopard: { db: 'leopard',    label: 'leopard shark', body: 'swim', life: [144, 192], grow: 36,  rate: 0.08,  cool: 24,  cap: 12, min: 0,  clutch: [1, 1], pair: true,  size: [0.26, 0.36], depth: [0.55, 1.0], hunger: 7200, wave: 0.045, speed: 0.17 },
-  whale:   { db: 'whale',      label: 'whale',      body: 'swim',  life: [1440, 2160], grow: 168, rate: 0.04,  cool: 72,  cap: WHALE_POD, min: 1,  clutch: [1, 1], pair: true,  size: [1.20, 1.50], depth: [0.42, 0.48], hunger: 0, wave: 0.012, speed: 0.045, migrates: true },
+  whale:   { db: 'whale',      label: 'whale',      body: 'swim',  life: [1440, 2160], grow: 168, rate: 0.04,  cool: 72,  cap: WHALE_POD, min: 1,  clutch: [1, 1], pair: true,  size: [0.80, 1.00], depth: [0.42, 0.48], hunger: 0, speed: 0.055, migrates: true },
   fish:    { db: 'fish',       label: 'fish',       body: 'fish',  life: [48, 72],     grow: 8,   rate: 0.6,   cool: 12,  cap: 60, min: 12, clutch: [3, 6], pair: true,  size: [1, 1], depth: [0.9, 0.9], hunger: 5400 },
   crab:    { db: 'crab',       label: 'crab',       body: 'crawl', life: [192, 288],   grow: 24,  rate: 0.08,  cool: 48,  cap: 8,  min: 2,  clutch: [1, 3], pair: true,  size: [1, 1], depth: [1, 1], hunger: 5400 },
   shrimp:  { db: 'shrimp',     label: 'shrimp',     body: 'crawl', life: [72, 96],     grow: 8,   rate: 0.2,   cool: 24,  cap: 12, min: 3,  clutch: [2, 4], pair: true,  size: [1, 1], depth: [1, 1], hunger: 5400 },
@@ -269,7 +269,7 @@ function save(force) {
     tx.push([`INSERT INTO animals (id, name, species, family_id, generation, parent_a_id, parent_b_id, born_at, born_ms, lifespan_hours,
                                    died_at, cause_of_death, length, adult_length, depth, fullness, love)
               VALUES (?, ?, ?, ?, ?, ?, ?, datetime(? / 1000, 'unixepoch', 'localtime'), ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT(id) DO UPDATE SET length = excluded.length, fullness = excluded.fullness, love = excluded.love,
+              ON CONFLICT(id) DO UPDATE SET length = excluded.length, adult_length = excluded.adult_length, fullness = excluded.fullness, love = excluded.love,
                 died_at = coalesce(animals.died_at, excluded.died_at), cause_of_death = coalesce(animals.cause_of_death, excluded.cause_of_death)`,
       [a.id, a.name, SPECIES[a.kind].db, a.family, a.gen, a.parents[0] ?? null, a.parents[1] ?? null,
        born, born, a.lifespan / 3600000, a.diedAt || null, a.cause || null, a.len, a.adultLen, a.depth, a.full, a.love]]);
@@ -404,6 +404,10 @@ function restore(t) {                                             // rows from w
       full: r.fullness, love: r.love, traits: traits.get(r.id), lastBred: r.last_bred_ms != null ? r.last_bred_ms * TIME_SCALE : null });
   }
   nextId = Math.max(nextId, ...animals.map(a => a.id + 1));
+  for (const w of ofKind('whale')) {                              // whales from before 2026-12-16 were up to 1.5x the screen: shrink to fit
+    const k = Math.min(1, M * SPECIES.whale.size[1] / w.adultLen); w.adultLen *= k; w.len *= k;
+    w.pts.forEach((p, i) => { p.x = w.pts[0].x - (w.pts[0].x - p.x) * k; p.y = w.pts[0].y - (w.pts[0].y - p.y) * k; });
+  }
   // schools gather again
   for (const f of ofKind('fish')) { const c = schoolOf(f.family, performance.now()); f.x = c.x + gauss() * 60; f.y = c.y + gauss() * 40; }
   const seen = +(((t.meta || []).find(m => m.key === 'last_seen_ms') || {}).value || 0);
@@ -440,14 +444,42 @@ function catchUp(from, to) {
 // ---------- shapes ----------
 function width(a, u) {                                            // half-width along the body, as a fraction of length
   const g = a.traits ? a.traits.girth : 1;
-  if (a.kind === 'whale') {
-    const b = u < 0.32 ? 0.035 + 0.055 * Math.sin(u / 0.32 * Math.PI / 2) : 0.09 * (1 - Math.pow((u - 0.32) / 0.68, 1.5)) + 0.008;   // humpback: round head, deep chest, long taper
-    return b * g;
-  }
+  if (a.kind === 'whale') return (whaleTop(u) + whaleBelly(u)) / 2 * g;   // a whale is drawn from the side: see whaleTop/whaleBelly
   const body = u < 0.14 ? 0.1 * Math.pow(u / 0.14, 0.55) : 0.1 * Math.pow(1 - (u - 0.14) / 0.86, 1.2) + 0.01;
   return (a.kind === 'hammer' ? body * 0.95 : body * 0.85) * g;
 }
+// ---------- the whale, seen from the side (docs/RESEARCH.md, "Whale references") ----------
+// Whales swim with an up-and-down fluke stroke, not side to side like a shark. The front of the body stays almost still;
+// the bend grows over the rear half to the flukes, whose heave is about 1/5 of the body length peak to peak.
+// The flukes pitch a quarter stroke ahead of the heave. Strokes are slow (0.18 Hz blue whale, 0.24 Hz humpback) and get
+// faster for smaller animals (about length^-0.5), so calves beat quicker. Now and then a whale glides a stroke.
+const WHALE_HZ = 0.18, WHALE_HEAVE = 0.07, WHALE_PITCH = 0.5;     // Hz; fraction of length at the end of the spine; radians
+const whaleTop = u => u < 0.25 ? 0.012 + 0.06 * Math.pow(Math.sin(u / 0.25 * Math.PI / 2), 1.2)          // flat rostrum rising to the back
+  : u < 0.6 ? 0.072 + 0.012 * Math.sin((u - 0.25) / 0.35 * Math.PI) : 0.062 * (1 - Math.pow((u - 0.6) / 0.4, 1.6)) + 0.01;
+const whaleBelly = u => u < 0.42 ? 0.012 + 0.09 * Math.pow(Math.sin(Math.min(1, u / 0.3) * Math.PI / 2), 0.8)  // deep throat with grooves
+  : 0.102 * (1 - Math.pow((u - 0.42) / 0.58, 1.3)) + 0.008;
+function whaleSpine(a) {
+  const L = a.len, pts = a.pts, n = pts.length, still = !!a.dead;
+  if (!still && Math.abs(Math.cos(a.a)) > 0.25) a.dir = Math.cos(a.a) > 0 ? 1 : -1;   // which way is up never flips mid-turn
+  const dir = a.dir || 1, amp = still ? 0 : (a.stroke ?? 1);
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {                                   // bend the chain up and down (side view: along the 'up' normal)
+    const u = i / (n - 1), q = pts[Math.max(0, i - 1)], r = pts[Math.min(n - 1, i + 1)];
+    let tx = q.x - r.x, ty = q.y - r.y; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+    const ux = dir > 0 ? ty : -ty, uy = dir > 0 ? -tx : tx;       // unit 'up' (towards the whale's back)
+    const env = u < 0.4 ? 0 : ((u - 0.4) / 0.6) ** 2;
+    const h = L * amp * (WHALE_HEAVE * env * Math.sin(a.phase - 1.6 * u) - 0.006 * (1 - u) ** 2 * Math.sin(a.phase));
+    out[i] = { x: pts[i].x + ux * h, y: pts[i].y + uy * h, u };
+  }
+  for (let i = 0; i < n; i++) {                                   // tangents and 'up' of the bent body
+    const p = out[i], q = out[Math.max(0, i - 1)], r = out[Math.min(n - 1, i + 1)];
+    let tx = q.x - r.x, ty = q.y - r.y; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+    p.tx = tx; p.ty = ty; p.nx = dir > 0 ? ty : -ty; p.ny = dir > 0 ? -tx : tx;
+  }
+  return out;
+}
 function spine(a) {
+  if (a.kind === 'whale') return whaleSpine(a);
   const L = a.len, pts = a.pts, n = pts.length, still = !!a.dead, amp = SPECIES[a.kind].wave || 0.04;
   return pts.map((p, i) => {
     const u = i / (n - 1), q = pts[Math.max(0, i - 1)], r = pts[Math.min(n - 1, i + 1)];
@@ -476,21 +508,7 @@ function drawSwimmer(g, a, sp) {
     g.lineTo(p.x + p.nx * w * side * 0.8 - p.tx * root * L, p.y + p.ny * w * side * 0.8 - p.ty * root * L);
     g.closePath(); g.fill();
   };
-  if (a.kind === 'whale') {
-    const pale = [200, 208, 218];
-    for (const s of [1, -1]) fin(at(0.28), s, 0.26 * tr.fins, 0.22 * tr.fins, 0.07, 1, a.dead ? base : pale);   // long humpback flippers
-    const e = sp[n - 1], fl = L * 0.13 * tr.tail;                          // flukes
-    g.fillStyle = col(0.9); g.beginPath(); g.moveTo(sp[n - 3].x, sp[n - 3].y);
-    g.quadraticCurveTo(e.x + e.nx * fl, e.y + e.ny * fl, e.x - e.tx * L * 0.04 + e.nx * fl * 1.1, e.y - e.ty * L * 0.04 + e.ny * fl * 1.1);
-    g.lineTo(e.x - e.tx * L * 0.02, e.y - e.ty * L * 0.02);
-    g.lineTo(e.x - e.tx * L * 0.04 - e.nx * fl * 1.1, e.y - e.ty * L * 0.04 - e.ny * fl * 1.1);
-    g.quadraticCurveTo(e.x - e.nx * fl, e.y - e.ny * fl, sp[n - 3].x, sp[n - 3].y); g.fill();
-    g.fillStyle = col(1); bodyPath(g, a, sp); g.fill();
-    g.strokeStyle = col(1.25); g.lineWidth = L * 0.02;                     // the back ridge
-    g.beginPath(); for (let i = 2; i < n * 0.85; i++) { const p = sp[i]; i > 2 ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y); } g.stroke();
-    for (const s of a.spots) { const p = sp[at(s.u)], w = width(a, p.u) * L; g.fillStyle = col(2.2); g.beginPath(); g.arc(p.x + p.nx * w * s.s, p.y + p.ny * w * s.s, L * 0.006 * (1 + s.r), 0, Math.PI * 2); g.fill(); }
-    return;
-  }
+  if (a.kind === 'whale') return drawWhale(g, a, sp, L, col, base);
   // sharks
   for (const s of [1, -1]) { fin(at(0.26), s, (a.kind === 'hammer' ? 0.16 : 0.13) * tr.fins, 0.14 * tr.fins, 0.12, 0.85); fin(at(0.6), s, 0.05, 0.06, 0.06, 0.75); }
   const e = sp[n - 1], e2 = sp[n - 3];
@@ -524,6 +542,57 @@ function drawSwimmer(g, a, sp) {
     g.fillStyle = `rgb(${fh[0] * (0.6 + 0.4 * a.depth) | 0},${fh[1] * (0.6 + 0.4 * a.depth) | 0},${fh[2] * (0.6 + 0.4 * a.depth) | 0})`;
     for (let i = 3; i < n * 0.7; i += 5) { const p = sp[i]; g.fillRect(p.x - S * 0.45, p.y - S * 0.45, S * 0.9, S * 0.9); }
   }
+}
+// The whale from the side: dark back, pale throat with grooves, long pale flippers, a small dorsal fin far back,
+// and wide flukes that rise and fall. Painted into the one-pixel-per-cell canvas like everything else.
+function drawWhale(g, a, sp, L, col, base) {
+  const n = sp.length, tr = a.traits, dead = !!a.dead, pale = dead ? base : [205, 212, 224];
+  const at = u => sp[Math.round(u * (n - 1))];
+  const pt = (u, f) => { const p = at(u); const h = f > 0 ? whaleTop(u) * f : whaleBelly(u) * f; return [p.x + p.nx * h * L * tr.girth, p.y + p.ny * h * L * tr.girth]; };
+  const band = (u0, u1, f0, f1, step = 0.04) => {                 // a strip between two height fractions (+ up, - down)
+    g.beginPath(); for (let u = u0; u <= u1 + 1e-9; u += step) { const [x, y] = pt(Math.min(u, u1), f0); u === u0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+    for (let u = u1; u >= u0 - 1e-9; u -= step) { const [x, y] = pt(Math.max(u, u0), f1); g.lineTo(x, y); } g.closePath(); g.fill();
+  };
+  const blade = (x, y, dx, dy, len, wid, k, c) => {               // a long leaf: flipper or fluke lobe
+    const nx = -dy, ny = dx; g.fillStyle = col(k, c); g.beginPath(); g.moveTo(x + nx * wid * 0.5, y + ny * wid * 0.5);
+    g.quadraticCurveTo(x + dx * len * 0.35 + nx * wid * 1.1, y + dy * len * 0.35 + ny * wid * 1.1, x + dx * len, y + dy * len);
+    g.quadraticCurveTo(x + dx * len * 0.4 - nx * wid * 0.7, y + dy * len * 0.4 - ny * wid * 0.7, x - nx * wid * 0.5, y - ny * wid * 0.5); g.closePath(); g.fill();
+  };
+  const rot = (bx, by, ux, uy, t) => [bx * Math.cos(t) + ux * Math.sin(t), by * Math.cos(t) + uy * Math.sin(t)];   // turn 'back' towards 'up'
+  // flukes: pitch leads the heave by a quarter stroke; the far lobe shows above the near one (the notch between)
+  const e = sp[n - 1], pitch = dead ? 0 : WHALE_PITCH * (a.stroke ?? 1) * Math.cos(a.phase - 1.6);
+  const flen = L * 0.17 * tr.tail, fw = L * 0.045;
+  const [fx, fy] = rot(-e.tx, -e.ty, e.nx, e.ny, pitch + 0.28), [nx_, ny_] = rot(-e.tx, -e.ty, e.nx, e.ny, pitch - 0.2);
+  blade(e.x, e.y, fx, fy, flen * 0.9, fw, 0.75);                    // far lobe, in shadow
+  // flippers: humpback flippers are a third of the body long; they sway a little and spread in turns
+  const fl = at(0.27), sway = dead ? 0.9 : 0.55 + 0.08 * Math.sin(a.phase + 1) + clamp((a.turnV || 0) * 2, -0.25, 0.25);
+  const [rx, ry] = pt(0.27, -0.5), [px, py] = rot(-fl.tx, -fl.ty, -fl.nx, -fl.ny, sway);
+  blade(rx + fl.tx * L * 0.03, ry + fl.ty * L * 0.03, ...rot(-fl.tx, -fl.ty, -fl.nx, -fl.ny, sway + 0.35), L * 0.24 * tr.fins, L * 0.03, 0.7);   // far flipper
+  // body: flank colour, a dark back, a pale throat and belly
+  g.fillStyle = col(1.25); g.beginPath();
+  for (let i = 0; i < n; i++) { const [x, y] = pt(i / (n - 1), 1); i ? g.lineTo(x, y) : g.moveTo(x, y); }
+  for (let i = n - 1; i >= 0; i--) { const [x, y] = pt(i / (n - 1), -1); g.lineTo(x, y); }
+  g.closePath(); g.fill();
+  g.fillStyle = col(0.8); band(0.02, 1, 1, 0.35);                    // the back, in shadow
+  const d0 = at(0.6), d1 = at(0.69), [b0x, b0y] = pt(0.6, 0.85), [b1x, b1y] = pt(0.69, 0.85), dh = L * 0.04 * tr.fins;   // small dorsal fin, far back
+  g.beginPath(); g.moveTo(b0x, b0y); g.quadraticCurveTo(d1.x + d1.nx * (whaleTop(0.66) * L + dh * 0.9), d1.y + d1.ny * (whaleTop(0.66) * L + dh * 0.9),
+    d1.x + d1.nx * (whaleTop(0.69) * L + dh) - d1.tx * L * 0.025, d1.y + d1.ny * (whaleTop(0.69) * L + dh) - d1.ty * L * 0.025); g.lineTo(b1x, b1y); g.closePath(); g.fill();
+  g.fillStyle = col(1.45, pale); band(0.01, 0.6, -0.3, -1, 0.03); // pale lower jaw, throat and belly
+  g.strokeStyle = col(0.75); g.lineWidth = S; g.lineCap = 'round';  // throat grooves: chin to navel
+  for (const f of [-0.52, -0.74, -0.94]) { g.beginPath(); for (let u = 0.04; u <= 0.5; u += 0.04) { const [x, y] = pt(u, f); u === 0.04 ? g.moveTo(x, y) : g.lineTo(x, y); } g.stroke(); }
+  g.globalCompositeOperation = 'destination-out';                 // cut out (empty cells read as dark): the long mouth line, the eye
+  g.lineWidth = S; g.beginPath(); for (const [u, f] of [[0.004, 0.1], [0.06, -0.12], [0.13, -0.22], [0.2, -0.3]]) { const [x, y] = pt(u, f); u === 0.004 ? g.moveTo(x, y) : g.lineTo(x, y); } g.stroke();
+  if (!dead) { const [ex, ey] = pt(0.215, -0.05); g.fillRect(ex - S * 0.5, ey - S * 0.5, S, S); }
+  g.globalCompositeOperation = 'source-over';
+  if (!dead) {
+    g.fillStyle = col(1.6, pale);                                    // knobs (tubercles) on the head and chin
+    for (const s of a.spots.slice(0, 7)) { const u = 0.02 + s.u * 0.15, [x, y] = pt(u, s.s > 0 ? 0.75 : -0.6); g.fillRect(x - S * 0.4, y - S * 0.4, S * 0.8, S * 0.8); }
+    const fh = HUES[famOf(a).hue] || HUES.teal;                      // family colour along the back: a few cells
+    g.fillStyle = `rgb(${fh[0] * 0.7 | 0},${fh[1] * 0.7 | 0},${fh[2] * 0.7 | 0})`;
+    for (const u of [0.3, 0.38, 0.46]) { const [x, y] = pt(u, 0.82); g.fillRect(x - S * 0.45, y - S * 0.45, S * 0.9, S * 0.9); }
+  }
+  blade(rx, ry, px, py, L * 0.3 * tr.fins, L * 0.04, 1.5, pale);   // near flipper, long and pale
+  blade(e.x, e.y, nx_, ny_, flen, fw * 1.1, 1.15);                    // near fluke lobe
 }
 // ---------- input: hover = adults circle; click an animal = love; click water = food ----------
 let mx = -1e4, my = -1e4, mouseT = -1e9, food = [], hearts = [], bubbles = [], specks = [];
@@ -616,10 +685,21 @@ function steerSwimmer(a, dt, now, idx) {
   }
   const want = Math.atan2(a.ty - h.y, a.tx - h.x);
   let d = want - a.a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-  a.a += Math.max(-turnRate * dt, Math.min(turnRate * dt, d));
+  const turn = Math.max(-turnRate * dt, Math.min(turnRate * dt, d));
+  a.a += turn; a.turnV = (a.turnV || 0) * 0.9 + turn / (dt || 1) * 0.1;
   a.speed = (a.speed || speed) + (speed - (a.speed || speed)) * Math.min(1, dt * 1.5);
   h.x += Math.cos(a.a) * a.speed * dt; h.y += Math.sin(a.a) * a.speed * dt;
-  a.phase += dt * (a.kind === 'whale' ? 0.9 : 2.2 + a.speed / a.len * 4);
+  if (a.kind === 'whale') {                                        // slow fluke strokes; calves beat faster; now and then a glide
+    const cyc = Math.floor(a.phase / (2 * Math.PI));
+    a.phase += dt * 2 * Math.PI * WHALE_HZ * clamp(Math.sqrt(a.adultLen / a.len), 1, 1.9);
+    if (Math.floor(a.phase / (2 * Math.PI)) !== cyc) a.glide = Math.random() < 0.2;
+    a.stroke = (a.stroke ?? 1) + ((a.glide ? 0.15 : 1) - (a.stroke ?? 1)) * Math.min(1, dt * 0.8);
+    if (now > (a.nextBlow || 0)) {                                  // breathing out: a burst of bubbles from the blowhole
+      if (a.nextBlow) { const p = a.sp[Math.round(0.17 * (N - 1))], top = whaleTop(0.17) * a.len;
+        for (let k = 0; k < 10 + a.len / 120; k++) bubbles.push(Object.assign(bubble(p.x + p.nx * top, p.y + p.ny * top), { vx: (Math.random() - 0.5) * 70, v: 45 + Math.random() * 50 })); }
+      a.nextBlow = now + (14 + Math.random() * 30) * 1000;
+    }
+  } else a.phase += dt * (2.2 + a.speed / a.len * 4);
   follow(a);
 }
 function nearestPrey(x, y, maxD) {
@@ -1012,7 +1092,8 @@ function frame(now) {
   if (Math.random() < dt * 0.6) bubbles.push(bubble(Math.random() * W, H - S * 2));
   bubbles = bubbles.filter(b => b.y > -S);
   for (const b of bubbles) {
-    b.y -= b.v * dt; const x = b.x + Math.sin(now * 0.003 + b.w) * 4;
+    b.y -= b.v * dt; if (b.vx) { b.x += b.vx * dt; b.vx *= 1 - Math.min(1, dt * 1.2); }
+    const x = b.x + Math.sin(now * 0.003 + b.w) * 4;
     ctx.globalAlpha = 0.55; ctx.drawImage(bubbleAtlas, b.g * T, 0, T, T, Math.floor(x / S) * S, Math.floor(b.y / S) * S, S, S);
     mainDirty.push(Math.floor(x / S) * S, Math.floor(b.y / S) * S, S, S);
   }

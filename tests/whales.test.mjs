@@ -72,6 +72,21 @@ await test('a visit sends the whole pod, and calves stay beside a parent', async
   await page.close();
 });
 
+await test('whales stroke up and down: the flukes rise and fall, the head stays still', async () => {
+  const page = await open(tank([whale(1, 'Ana'), whale(2, 'Bo')]));
+  await page.evaluate(() => window.__visit());
+  const lift = [];                                                 // how far the drawn spine is bent from the swum path, head and tail
+  for (let i = 0; i < 14; i++) {
+    await page.waitForTimeout(400);
+    lift.push(await page.evaluate(() => { const w = window.__animals.find(a => a.id === 1), n = w.pts.length;
+      return [0, n - 1].map(i => Math.hypot(w.sp[i].x - w.pts[i].x, w.sp[i].y - w.pts[i].y) / w.len); }));
+  }
+  const head = Math.max(...lift.map(l => l[0])), tail = Math.max(...lift.map(l => l[1]));
+  assert.ok(tail > 0.04, `the flukes heave (max ${tail.toFixed(3)} of the length)`);
+  assert.ok(head < tail / 4, `the head stays nearly still (head ${head.toFixed(3)}, tail ${tail.toFixed(3)})`);
+  await page.close();
+});
+
 await test('a fresh tank opens with a pair of whales', async () => {
   const page = await open(null);
   assert.equal((await whales(page)).length, 2);
