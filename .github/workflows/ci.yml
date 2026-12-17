@@ -8,6 +8,19 @@ on:
   workflow_dispatch:
 
 jobs:
+  page:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: Whale pod test (headless Chromium)
+        working-directory: tests
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium-headless-shell
+          npm test
+
   macos:
     runs-on: macos-latest
     steps:

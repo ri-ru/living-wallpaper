@@ -29,6 +29,12 @@ const FPS = +P.get('fps') || 10;           // tiles snap to a 10 px grid, so 10 
 const CATCHUP_STEP_MIN = 20;               // replaying time away (sleep, shutdown) in 20-minute steps
 const TIME_SCALE = +P.get('timescale') || 1;   // tests speed up ageing
 const WHALE_GAP_MIN = [20, 90];            // design choice: minutes between whale visits
+// Whales live as one pod: a breeding pair and their calves, who travel together.
+const WHALE_POD = 4;   // design choice: a pair and two calves. Humpback groups are small (a mother, her calf, an escort or two),
+                       // and each adult is 1.2-1.5x the screen's short side, so more than four at once would bury the words.
+// Whale breeding, scaled from humpbacks (life ~45-50 years -> 60-90 days here, so 1 year is about 1.5 days):
+// a female calves every 2-3 years (docs/RESEARCH.md, "Whale references") -> cool: 72 h; rate: 0.04/h, so a ready pair
+// has a calf about a day after the cooldown; grow: 168 h is ~5 years to maturity.
 
 // ---------- the species. All numbers are design choices; change them freely. ----------
 // life, grow, cool: hours. rate: natural births per hour for the whole species. cap: most alive at once.
@@ -36,7 +42,7 @@ const WHALE_GAP_MIN = [20, 90];            // design choice: minutes between wha
 const SPECIES = {
   hammer:  { db: 'hammerhead', label: 'hammerhead', body: 'swim',  life: [144, 192],   grow: 36,  rate: 0.08,  cool: 24,  cap: 12, min: 0,  clutch: [1, 1], pair: true,  size: [0.30, 0.42], depth: [0.55, 1.0], hunger: 7200, wave: 0.045, speed: 0.17 },
   leopard: { db: 'leopard',    label: 'leopard shark', body: 'swim', life: [144, 192], grow: 36,  rate: 0.08,  cool: 24,  cap: 12, min: 0,  clutch: [1, 1], pair: true,  size: [0.26, 0.36], depth: [0.55, 1.0], hunger: 7200, wave: 0.045, speed: 0.17 },
-  whale:   { db: 'whale',      label: 'whale',      body: 'swim',  life: [1440, 2160], grow: 168, rate: 0.004, cool: 720, cap: 1,  min: 1,  clutch: [1, 1], pair: true,  size: [1.20, 1.50], depth: [0.42, 0.48], hunger: 0, wave: 0.012, speed: 0.045, migrates: true },
+  whale:   { db: 'whale',      label: 'whale',      body: 'swim',  life: [1440, 2160], grow: 168, rate: 0.04,  cool: 72,  cap: WHALE_POD, min: 1,  clutch: [1, 1], pair: true,  size: [1.20, 1.50], depth: [0.42, 0.48], hunger: 0, wave: 0.012, speed: 0.045, migrates: true },
   fish:    { db: 'fish',       label: 'fish',       body: 'fish',  life: [48, 72],     grow: 8,   rate: 0.6,   cool: 12,  cap: 60, min: 12, clutch: [3, 6], pair: true,  size: [1, 1], depth: [0.9, 0.9], hunger: 5400 },
   crab:    { db: 'crab',       label: 'crab',       body: 'crawl', life: [192, 288],   grow: 24,  rate: 0.08,  cool: 48,  cap: 8,  min: 2,  clutch: [1, 3], pair: true,  size: [1, 1], depth: [1, 1], hunger: 5400 },
   shrimp:  { db: 'shrimp',     label: 'shrimp',     body: 'crawl', life: [72, 96],     grow: 8,   rate: 0.2,   cool: 24,  cap: 12, min: 3,  clutch: [2, 4], pair: true,  size: [1, 1], depth: [1, 1], hunger: 5400 },
@@ -360,7 +366,7 @@ function foundFamily(kind, fromEdge) {
     const adultLen = sp.body === 'swim' ? M * rand(sp.size) : 1;
     return makeAnimal(Object.assign({ name: newName(), kind, family: fam.id, len: adultLen, adultLen }, at(), extra));
   };
-  const counts = { hammer: [2, 1], leopard: [2, 1], whale: [1, 0], fish: [22, 0], crab: [2, 1], shrimp: [4, 0] }[kind];
+  const counts = { hammer: [2, 1], leopard: [2, 1], whale: [2, 0], fish: [22, 0], crab: [2, 1], shrimp: [4, 0] }[kind];
   const founders = Array.from({ length: counts[0] }, () => adult());
   for (let i = 0; i < counts[1]; i++) {
     const kidAdult = founders[0].adultLen * (0.9 + Math.random() * 0.2);
@@ -374,7 +380,7 @@ function foundFamily(kind, fromEdge) {
 }
 const ARRIVAL_TEXT = {
   hammer: f => `a hammerhead family swims in: the ${f}`, leopard: f => `a leopard shark family swims in: the ${f}`,
-  whale: f => `a whale has found the tank: the ${f}`,
+  whale: f => `a pair of whales has found the tank: the ${f}`,
   fish: f => `a school of fish arrives: the ${f}`,
   crab: f => `crabs walk in along the sand: the ${f}`, shrimp: f => `shrimp hop in along the sand: the ${f}`,
 };
@@ -565,9 +571,17 @@ function steerSwimmer(a, dt, now, idx) {
   const sp = SPECIES[a.kind], h = a.pts[0];
   let speed = a.len * sp.speed * a.traits.speed, turnRate = a.kind === 'whale' ? 0.25 : 0.9;
   const parent = isBaby(a) && (byId(a.parents[0]) || byId(a.parents[1]));
-  if (a.kind === 'whale') {                                        // migrating: cross the tank and leave
-    const v = a.visiting; a.tx = v.exit.x; a.ty = v.exit.y + Math.sin(now * 0.0002 + a.id) * H * 0.08;
-    if (parent && parent.visiting) { const pp = parent.pts[Math.round(N * 0.4)]; a.tx = pp.x + Math.cos(parent.a + 1.8) * parent.len * 0.15; a.ty = pp.y + Math.sin(parent.a + 1.8) * parent.len * 0.15; speed = (parent.speed || speed) * 1.05; }
+  if (a.kind === 'whale') {                                        // migrating: cross the tank and leave, as a pod
+    const v = a.visiting; a.tx = v.exit.x; a.ty = v.exit.y + Math.sin(now * 0.0002 + v.start) * H * 0.08;
+    const ref = a.slot && byId(a.slot.ref);
+    if (ref && ref.visiting === v) {                               // keep my place beside the leader or my mother
+      const rh = ref.pts[0], cx = Math.cos(ref.a), cy = Math.sin(ref.a);
+      const sx = rh.x - cx * a.slot.back, sy = rh.y - cy * a.slot.back + a.slot.dy;
+      const behind = (sx - h.x) * cx + (sy - h.y) * cy;            // > 0: I am behind my place
+      a.tx = sx + cx * a.len * 0.8; a.ty = sy + cy * a.len * 0.8;
+      speed = (ref.speed || speed) * clamp(1 + behind / (a.len * 0.6 + 40), 0.6, 1.6);
+      turnRate = 0.45;
+    }
   } else {
     const pellet = isShark(a) && a.full < 0.95 && food.length ? nearestFood(h.x, h.y, W * 0.7) : null;
     const prey = isShark(a) && a.full < 0.3 && !isBaby(a) ? nearestPrey(h.x, h.y, 380) : null;
@@ -664,20 +678,34 @@ function stepCrawler(c, dt, now) {
   }
 }
 
-// ---------- the whale: away most of the time; it passes through alone now and then ----------
+// ---------- the whales: away most of the time; the pod passes through together now and then ----------
 let nextVisit = performance.now() + (3 + Math.random() * 4) * 60000;
+// The pod in travel order: grown whales first (biggest leads), then the calves.
+const podOrder = () => ofKind('whale').sort((p, q) => (isBaby(p) - isBaby(q)) || (q.adultLen - p.adultLen));
 function startVisit(now) {
-  const pod = ofKind('whale').sort((p, q) => q.adultLen - p.adultLen).slice(0, 1);   // only one whale ever passes through
+  const pod = podOrder();
   if (!pod.length) return;
-  const fromLeft = Math.random() < 0.5, y0 = H * (0.3 + Math.random() * 0.4), y1 = H * (0.3 + Math.random() * 0.4);
-  const exit = { x: fromLeft ? W + M * 2.2 : -M * 2.2, y: y1 };
-  pod.forEach((w, i) => {
-    const sx = fromLeft ? -M * 0.2 - i * w.len * 0.45 : W + M * 0.2 + i * w.len * 0.45, sy = y0 + (i % 2 ? 1 : -1) * i * M * 0.09;
+  const fromLeft = Math.random() < 0.5, y0 = H * (0.32 + Math.random() * 0.3), y1 = H * (0.32 + Math.random() * 0.3);
+  const exit = { x: fromLeft ? W + M * 2.2 : -M * 2.2, y: y1 }, lead = pod[0], v = { exit, fromLeft, start: now, lead: lead.id };
+  let adults = 0;
+  pod.forEach(w => {
+    // the slot each whale keeps: grown whales echelon behind and below the leader, calves ride above a parent's flank
+    if (w === lead) w.slot = null;
+    else if (!isBaby(w)) { adults++; w.slot = { ref: lead.id, back: lead.len * 0.3 * adults, dy: M * 0.24 * Math.ceil(adults / 2) * (adults % 2 ? 1 : -1) }; }
+    else {
+      const mum = [byId(w.parents[0]), byId(w.parents[1])].find(Boolean) || lead, sib = pod.filter(o => o !== w && isBaby(o) && o.slot && o.slot.ref === mum.id).length;
+      w.slot = { ref: mum.id, back: mum.len * (0.32 + 0.22 * sib), dy: -(mum.len * 0.1 + w.len * 0.1 + S * 2) };
+    }
+  });
+  pod.forEach(w => {
+    const ref = w.slot && byId(w.slot.ref), dir = fromLeft ? 1 : -1;
+    const sx = ref ? ref.pts[0].x - dir * w.slot.back : (fromLeft ? -M * 0.2 : W + M * 0.2), sy = ref ? ref.pts[0].y + w.slot.dy : y0;
     const ang = Math.atan2(exit.y - sy, exit.x - sx);
     w.a = ang; w.pts.forEach((p, k) => { p.x = sx - Math.cos(ang) * w.len * k / N; p.y = sy - Math.sin(ang) * w.len * k / N; });
-    w.visiting = { exit, fromLeft, start: now }; w.speed = 0;
+    w.visiting = v; w.speed = 0;
   });
-  event('visit', `the whale passes through: ${pod.map(w => `${w.name}${isBaby(w) ? ' (calf)' : ''}`).join(', ')}`, pod[0]);
+  const names = pod.map(w => `${w.name}${isBaby(w) ? ' (calf)' : ''}`).join(', ');
+  event('visit', pod.length > 1 ? `the whales pass through: ${names}` : `the whale passes through: ${names}`, lead);
 }
 function endVisits() {
   for (const w of ofKind('whale')) {
@@ -753,39 +781,53 @@ function birth(a, b, t) {                                         // t in wall t
       parents: b ? [a.id, b.id] : [a.id], born: t, len, adultLen, traits: inheritTraits(a.traits, b && b.traits),
       x: h.x + gauss() * 20, y: h.y + gauss() * 20, a: a.a }));
   }
+  if (sp.migrates && a.visiting) for (const k of kids) { k.visiting = a.visiting; k.slot = { ref: a.id, back: a.len * 0.4, dy: -(a.len * 0.1 + k.len * 0.1 + S * 2) }; }
   return kids;
 }
 const bornText = (kids, [a, b]) => {
   const sp = SPECIES[a.kind], names = kids.map(k => k.name).join(', ');
   if (!b) return `${names} budded from ${a.name} the ${sp.label} · gen ${kids[0].gen}`;
   if (kids.length > 1) return `${kids.length} ${sp.label === 'fish' ? 'fish' : sp.label} hatched to ${a.name} & ${b.name}: ${names} · gen ${kids[0].gen}`;
-  return `${names} was born to ${a.name} & ${b.name}${a.kind === 'whale' ? ' somewhere far away' : ''} · ${sp.label} · gen ${kids[0].gen}`;
+  return `${names} was born to ${a.name} & ${b.name}${sp.migrates && !a.visiting ? ' somewhere far away' : ''} · ${sp.label} · gen ${kids[0].gen}`;
 };
-function breed() {
-  for (const kind of Object.keys(SPECIES)) {
-    const sp = SPECIES[kind], here = ofKind(kind);
-    if (here.length >= sp.cap) continue;
-    let parents = null;
-    const fed = here.filter(a => a.full > 0.8);                    // well fed and loved ones are likelier
-    if (fed.length && Math.random() < 0.01 + 0.004 * Math.min(10, Math.max(...fed.map(a => a.love)))) parents = mates(fed, wall(), kind);
-    if (!parents && Math.random() < sp.rate * 20 * TIME_SCALE / 3600) parents = mates(here, wall(), kind);
-    if (!parents) continue;
-    const kids = birth(parents[0], parents[1], wall());
-    for (const p of parents) if (p) p.full = Math.max(0, p.full - 0.3);
-    save(true);
-    event('born', bornText(kids, parents), kids[0]);
-    if (shown(kids[0])) { const h = headOf(kids[0]); for (let k = 0; k < 8; k++) hearts.push({ x: h.x + (Math.random() - .5) * 30, y: h.y, v: 20 + Math.random() * 30, w: Math.random() * 6, life: 3 }); }
-  }
+function breedKind(kind, force) {                                // force: tests only, skip the dice
+  const sp = SPECIES[kind], here = ofKind(kind);
+  if (here.length >= sp.cap) return null;
+  let parents = null;
+  const fed = here.filter(a => a.full > 0.8);                      // well fed and loved ones are likelier
+  if (fed.length && Math.random() < 0.01 + 0.004 * Math.min(10, Math.max(...fed.map(a => a.love)))) parents = mates(fed, wall(), kind);
+  if (!parents && (force || Math.random() < sp.rate * 20 * TIME_SCALE / 3600)) parents = mates(here, wall(), kind);
+  if (!parents) return null;
+  const kids = birth(parents[0], parents[1], wall());
+  for (const p of parents) if (p) p.full = Math.max(0, p.full - 0.3);
+  save(true);
+  event('born', bornText(kids, parents), kids[0]);
+  if (shown(kids[0])) { const h = headOf(kids[0]); for (let k = 0; k < 8; k++) hearts.push({ x: h.x + (Math.random() - .5) * 30, y: h.y, v: 20 + Math.random() * 30, w: Math.random() * 6, life: 3 }); }
+  return kids;
 }
-// The tank holds at most SPECIES.whale.cap whales (1), however they got there (old save, census, births).
-// Extra whales, the smallest first, swim away for good.
+function breed() { for (const kind of Object.keys(SPECIES)) breedKind(kind, false); }
+// The tank holds at most SPECIES.whale.cap whales (WHALE_POD), however they got there (old save, census, births).
+// Above that, the youngest calves swim away for good; grown whales (the breeding pair) are kept before any calf.
 function capWhales() {
-  const ws = ofKind('whale').sort((p, q) => q.adultLen - p.adultLen), extra = ws.slice(SPECIES.whale.cap);
+  const ws = ofKind('whale').sort((p, q) => (isBaby(p) - isBaby(q)) || (p.gen - q.gen) || (p.born - q.born)), extra = ws.slice(SPECIES.whale.cap);
   for (const w of extra) { w.visiting = null; die(w, performance.now(), 'swam away'); }
   if (extra.length) save(true);
 }
+// A pod with room but nobody left to pair with (only one grown whale, or only brothers and sisters):
+// a lone whale finds the tank and joins the family.
+function whaleMateArrives() {
+  const ws = ofKind('whale');
+  if (!ws.length || ws.length >= SPECIES.whale.cap) return false;
+  for (let i = 0; i < ws.length; i++) for (let j = i + 1; j < ws.length; j++) if (!related(ws[i], ws[j])) return false;
+  const adultLen = M * rand(SPECIES.whale.size), w = makeAnimal({ name: newName(), kind: 'whale', family: ws[0].family, len: adultLen, adultLen });
+  w.visiting = null;
+  save(true);
+  event('arrived', `${w.name} the whale has found the tank and joined the ${famOf(w).name || 'pod'}`, w);
+  return true;
+}
 function census() {                                               // one newcomer group per check, so arrivals are spread out
   capWhales();
+  if (whaleMateArrives()) return;
   const sharksAlive = ofKind('hammer').length + ofKind('leopard').length;
   for (const kind of ['fish', 'crab', 'shrimp', 'whale', 'hammer', 'leopard']) {
     if (isShark({ kind }) ? sharksAlive >= 3 : ofKind(kind).length >= SPECIES[kind].min) continue;
@@ -817,6 +859,7 @@ window.__quoteImage = () => {
 window.__setQuote = text => { text = String(text || '').trim(); if (text && text !== QUOTE) { QUOTE = text; drawWords(); } };
 window.__visit = () => startVisit(performance.now());              // for tests: call the whales now
 window.__capWhales = () => capWhales();                           // for tests: enforce the whale cap now
+window.__breed = kind => (breedKind(kind, true) || []).map(k => k.id);   // for tests: a birth now, if a pair is ready
 window.__census = () => census();                                  // for tests: let the next newcomers arrive now
 addEventListener('resize', () => resize());
 let last = performance.now(), lastDraw = 0, frames = 0, nextBreed = performance.now() + 20000, nextCensus = performance.now() + 8000;
